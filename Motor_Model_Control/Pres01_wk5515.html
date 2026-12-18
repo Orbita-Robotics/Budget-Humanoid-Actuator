@@ -1,0 +1,1254 @@
+<!DOCTYPE html>
+<html lang="es" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Modelado y Control del Motor BLDC WK5515</title>
+  <!-- Tailwind CSS via CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Google Fonts: Inter & JetBrains Mono -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'sans-serif'],
+            mono: ['JetBrains Mono', 'monospace'],
+          },
+          colors: {
+            bgBase: '#0F1115',
+            cardBg: 'rgba(20, 23, 31, 0.90)',
+            cyanAccent: '#38BDF8',
+            amberAccent: '#F59E0B',
+            emeraldAccent: '#10B981',
+          }
+        }
+      }
+    }
+  </script>
+  <style>
+    body {
+      background-color: #0F1115;
+      color: #F1F5F9;
+      font-family: 'Inter', sans-serif;
+      overflow-x: hidden;
+      /* Cuadrícula sutil de ingeniería */
+      background-image: 
+        linear-gradient(to right, rgba(255, 255, 255, 0.03) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(255, 255, 255, 0.03) 1px, transparent 1px);
+      background-size: 36px 36px;
+    }
+
+    /* Transiciones suaves para diapositivas */
+    .slide {
+      display: none;
+      opacity: 0;
+      transform: translateY(14px) scale(0.99);
+      transition: opacity 0.45s cubic-bezier(0.16, 1, 0.3, 1), transform 0.45s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+    .slide.active {
+      display: flex;
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+
+    /* Estilo personalizado para slider de Kp */
+    input[type="range"] {
+      -webkit-appearance: none;
+      appearance: none;
+      background: #1E293B;
+      height: 6px;
+      border-radius: 9999px;
+      outline: none;
+    }
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 20px;
+      height: 20px;
+      border-radius: 50%;
+      background: #38BDF8;
+      cursor: pointer;
+      box-shadow: 0 0 12px rgba(56, 189, 248, 0.65);
+      border: 2px solid #0F1115;
+      transition: transform 0.15s ease;
+    }
+    input[type="range"]::-webkit-slider-thumb:hover {
+      transform: scale(1.15);
+    }
+
+    /* Efecto de brillo sutil en tarjetas */
+    .glass-card {
+      background: rgba(20, 23, 31, 0.90);
+      backdrop-filter: blur(12px);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      box-shadow: 0 10px 30px -10px rgba(0, 0, 0, 0.5);
+    }
+    .glass-card:hover {
+      border-color: rgba(56, 189, 248, 0.25);
+    }
+
+    /* Scrollbar sutil */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #0F1115;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #334155;
+      border-radius: 4px;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col justify-between selection:bg-cyanAccent/30 selection:text-cyan-200">
+
+  <!-- Barra de progreso superior -->
+  <div class="fixed top-0 left-0 right-0 h-1 bg-slate-900 z-50">
+    <div id="progressBar" class="h-full bg-gradient-to-r from-cyanAccent via-emeraldAccent to-amberAccent transition-all duration-500 ease-out" style="width: 16.66%;"></div>
+  </div>
+
+  <!-- Barra de navegación superior -->
+  <header class="w-full max-w-7xl mx-auto px-4 sm:px-6 pt-5 pb-2 flex flex-wrap items-center justify-between gap-3 z-40">
+    <div class="flex items-center gap-3">
+      <div class="w-9 h-9 rounded-xl bg-cyanAccent/10 border border-cyanAccent/30 flex items-center justify-center text-cyanAccent font-mono font-bold text-sm shadow-lg shadow-cyanAccent/10">
+        WK
+      </div>
+      <div>
+        <h2 class="text-xs font-semibold tracking-wider uppercase text-slate-400">SteadyWin WK5515 • BLDC</h2>
+        <p class="text-[11px] text-slate-500 font-mono">Modelado • Control • Estabilidad</p>
+      </div>
+    </div>
+
+    <div class="flex items-center gap-3">
+      <!-- Indicador de diapositiva -->
+      <span id="slideCounter" class="text-xs font-mono text-slate-400 bg-slate-900/80 border border-slate-800 px-3 py-1.5 rounded-lg">
+        01 / 06
+      </span>
+      <!-- Botón Modo Auto / Reel -->
+      <button id="autoPlayBtn" onclick="toggleAutoPlay()" class="flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-medium border transition-all duration-200 bg-slate-900/80 border-slate-700 text-slate-300 hover:border-cyanAccent/50 hover:text-cyanAccent">
+        <span id="autoPlayDot" class="w-2 h-2 rounded-full bg-slate-500"></span>
+        <span id="autoPlayText">Modo Auto / Reel</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- Contenedor Principal de Diapositivas -->
+  <main class="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 py-4 flex items-center justify-center">
+
+    <!-- ================= DIAPOSITIVA 1: PORTADA / HERO ================= -->
+    <section id="slide-0" class="slide active w-full flex-col lg:flex-row items-center justify-between gap-8 py-4">
+      <div class="w-full lg:w-1/2 space-y-6">
+        <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-cyanAccent/10 border border-cyanAccent/30 text-cyanAccent text-xs font-mono">
+          <span class="w-1.5 h-1.5 rounded-full bg-cyanAccent animate-pulse"></span>
+          Análisis Electromecánico &amp; Control
+        </div>
+
+        <h1 class="text-4xl sm:text-5xl lg:text-6xl font-extrabold tracking-tight leading-tight text-white">
+          Modelado y Control del Motor BLDC <span class="text-transparent bg-clip-text bg-gradient-to-r from-cyanAccent to-emeraldAccent">WK5515</span>
+        </h1>
+
+        <p class="text-slate-300 text-base sm:text-lg leading-relaxed max-w-xl">
+          Descubre cómo un voltaje de fase (<span class="font-mono text-cyanAccent font-medium">V<sub>q</sub></span>) induce corriente (<span class="font-mono text-amberAccent font-medium">i<sub>q</sub></span>), genera torque electromagnético y controla el movimiento angular (<span class="font-mono text-emeraldAccent font-medium">&omega;, &theta;</span>) en un lazo cerrado estable.
+        </p>
+
+        <div class="grid grid-cols-3 gap-3 max-w-md pt-2">
+          <div class="glass-card rounded-xl p-3 text-center">
+            <div class="text-xs text-slate-400">Ecuaciones</div>
+            <div class="font-mono font-bold text-cyanAccent text-lg">2do &rarr; 3er</div>
+          </div>
+          <div class="glass-card rounded-xl p-3 text-center">
+            <div class="text-xs text-slate-400">Ganancia Ref.</div>
+            <div class="font-mono font-bold text-emeraldAccent text-lg">K<sub>p</sub> = 4</div>
+          </div>
+          <div class="glass-card rounded-xl p-3 text-center">
+            <div class="text-xs text-slate-400">Límite Routh</div>
+            <div class="font-mono font-bold text-amberAccent text-lg">587.4</div>
+          </div>
+        </div>
+
+        <div class="pt-2 flex flex-wrap gap-3">
+          <button onclick="goToSlide(1)" class="px-6 py-3 rounded-xl bg-gradient-to-r from-cyanAccent to-sky-500 hover:from-sky-400 hover:to-cyanAccent text-slate-950 font-semibold text-sm shadow-lg shadow-cyanAccent/25 transition-all transform hover:-translate-y-0.5 flex items-center gap-2">
+            Explorar el modelo &rarr;
+          </button>
+          <button onclick="toggleAutoPlay()" class="px-5 py-3 rounded-xl glass-card text-slate-200 hover:text-white text-sm font-medium transition-all flex items-center gap-2">
+            &#9654; Reproducir presentación
+          </button>
+        </div>
+      </div>
+
+      <!-- Canvas 2D: Rotor BLDC Animado -->
+      <div class="w-full lg:w-1/2 flex flex-col items-center">
+        <div class="glass-card rounded-2xl p-4 w-full max-w-lg relative overflow-hidden">
+          <div class="flex items-center justify-between mb-2 px-1">
+            <span class="text-xs font-mono text-slate-400">SIMULACIÓN EN VIVO • ROTOR 3&phi;</span>
+            <span id="motorTelemetry" class="text-xs font-mono text-cyanAccent">V_q: 1.0V | i_q: 0.18A</span>
+          </div>
+          <div class="w-full h-72 sm:h-80 relative rounded-xl bg-slate-950/60 border border-slate-800/80 overflow-hidden">
+            <canvas id="canvasHero" class="w-full h-full block"></canvas>
+          </div>
+          <div class="mt-3 flex items-center justify-between text-[11px] font-mono text-slate-400 px-1">
+            <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-cyanAccent"></span> Bobina Activa (V<sub>q</sub>/i<sub>q</sub>)</span>
+            <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-amberAccent"></span> Vector Torque (&tau;)</span>
+            <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-emeraldAccent"></span> Velocidad (&omega;)</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= DIAPOSITIVA 2: ECUACIONES FÍSICAS Y LAPLACE ================= -->
+    <section id="slide-1" class="slide w-full flex-col gap-5 py-2">
+      <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
+        <div>
+          <span class="text-xs font-mono text-cyanAccent uppercase tracking-wider">02 • Fundamentos Físicos</span>
+          <h2 class="text-2xl sm:text-3xl font-bold text-white mt-1">Las Dos Ecuaciones Físicas y Laplace</h2>
+        </div>
+        <p class="text-xs sm:text-sm text-slate-400">Asumiendo fricción seca &tau;<sub>f</sub> = 0 y carga externa &tau;<sub>L</sub> = 0</p>
+      </div>
+
+      <!-- Dos Ecuaciones -->
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div class="glass-card rounded-2xl p-5 border-l-4 border-l-cyanAccent">
+          <div class="flex items-center justify-between mb-2">
+            <h3 class="text-sm font-semibold text-cyanAccent uppercase tracking-wide">Ecuación Eléctrica (Kirchhoff)</h3>
+            <span class="text-[11px] font-mono px-2 py-0.5 rounded bg-cyanAccent/10 text-cyanAccent">Lazo V<sub>q</sub></span>
+          </div>
+          <div class="font-mono text-lg sm:text-xl text-white bg-slate-950/70 rounded-xl p-3.5 text-center border border-slate-800 my-2">
+            V<sub>q</sub> = L<sub>q</sub> <span class="text-cyanAccent">di<sub>q</sub>/dt</span> + R<sub>s</sub> i<sub>q</sub> + <span class="text-amberAccent">k<sub>e</sub>&omega;</span>
+          </div>
+          <p class="text-xs text-slate-400 leading-relaxed">
+            El voltaje aplicado vence la <span class="text-slate-200">inductancia</span> (campo magnético), la <span class="text-slate-200">resistencia</span> (calor Joule) y la <span class="text-amberAccent">fuerza contraelectromotriz (back-EMF)</span>.
+          </p>
+        </div>
+
+        <div class="glass-card rounded-2xl p-5 border-l-4 border-l-emeraldAccent">
+          <div class="flex items-center justify-between mb-2">
+            <h3 class="text-sm font-semibold text-emeraldAccent uppercase tracking-wide">Ecuación Mecánica (Newton)</h3>
+            <span class="text-[11px] font-mono px-2 py-0.5 rounded bg-emeraldAccent/10 text-emeraldAccent">Rotacional</span>
+          </div>
+          <div class="font-mono text-lg sm:text-xl text-white bg-slate-950/70 rounded-xl p-3.5 text-center border border-slate-800 my-2">
+            <span class="text-amberAccent">k<sub>t</sub> i<sub>q</sub></span> = J <span class="text-emeraldAccent">d&omega;/dt</span> + B&omega;
+          </div>
+          <p class="text-xs text-slate-400 leading-relaxed">
+            El torque electromagnético (<span class="text-amberAccent">k<sub>t</sub>i<sub>q</sub></span>) acelera la <span class="text-slate-200">inercia del rotor (J)</span> y supera la <span class="text-slate-200">fricción viscosa (B)</span> proporcional a la velocidad.
+          </p>
+        </div>
+      </div>
+
+      <!-- Diagrama de Bloques en Canvas + Tabla de Parámetros -->
+      <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+        <!-- Diagrama animado -->
+        <div class="lg:col-span-2 glass-card rounded-2xl p-4 flex flex-col">
+          <div class="flex items-center justify-between mb-2">
+            <span class="text-xs font-mono text-slate-300">DIAGRAMA DE BLOQUES EN LAPLACE (s)</span>
+            <span class="text-[11px] font-mono text-emeraldAccent">&#9679; Flujo de señal en vivo</span>
+          </div>
+          <div class="w-full h-52 sm:h-56 bg-slate-950/60 rounded-xl border border-slate-800/80 overflow-hidden">
+            <canvas id="canvasBlocks" class="w-full h-full block"></canvas>
+          </div>
+        </div>
+
+        <!-- Tabla compacta de parámetros -->
+        <div class="glass-card rounded-2xl p-4">
+          <h3 class="text-xs font-mono text-slate-300 uppercase tracking-wider mb-3">Parámetros WK5515</h3>
+          <div class="space-y-1.5 text-xs font-mono">
+            <div class="flex justify-between items-center py-1.5 px-2.5 rounded-lg bg-slate-900/70 border border-slate-800/60">
+              <span class="text-slate-400">Resistencia (R)</span>
+              <span class="text-cyanAccent font-semibold">5.62 &Omega;</span>
+            </div>
+            <div class="flex justify-between items-center py-1.5 px-2.5 rounded-lg bg-slate-900/70 border border-slate-800/60">
+              <span class="text-slate-400">Inductancia (L)</span>
+              <span class="text-cyanAccent font-semibold">3.98 mH</span>
+            </div>
+            <div class="flex justify-between items-center py-1.5 px-2.5 rounded-lg bg-slate-900/70 border border-slate-800/60">
+              <span class="text-slate-400">Const. Torque (k<sub>t</sub>)</span>
+              <span class="text-amberAccent font-semibold">0.43 N&middot;m/A</span>
+            </div>
+            <div class="flex justify-between items-center py-1.5 px-2.5 rounded-lg bg-slate-900/70 border border-slate-800/60">
+              <span class="text-slate-400">Back-EMF (k<sub>e</sub>)</span>
+              <span class="text-amberAccent font-semibold">0.415 V&middot;s/rad</span>
+            </div>
+            <div class="flex justify-between items-center py-1.5 px-2.5 rounded-lg bg-slate-900/70 border border-slate-800/60">
+              <span class="text-slate-400">Inercia (J)</span>
+              <span class="text-emeraldAccent font-semibold">45.6 &mu;kg&middot;m&sup2;</span>
+            </div>
+            <div class="flex justify-between items-center py-1.5 px-2.5 rounded-lg bg-slate-900/70 border border-slate-800/60">
+              <span class="text-slate-400">Fricción (B)</span>
+              <span class="text-emeraldAccent font-semibold">50 &mu;N&middot;m&middot;s/rad</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= DIAPOSITIVA 3: REDUCCIÓN DE ORDEN ================= -->
+    <section id="slide-2" class="slide w-full flex-col gap-5 py-2">
+      <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
+        <div>
+          <span class="text-xs font-mono text-amberAccent uppercase tracking-wider">03 • Aproximación de Modelo</span>
+          <h2 class="text-2xl sm:text-3xl font-bold text-white mt-1">Reducción de Orden: ¿Por qué despreciar L &middot; J?</h2>
+        </div>
+        <button onclick="triggerStepOrder()" class="px-4 py-2 rounded-xl bg-amberAccent/15 hover:bg-amberAccent/25 border border-amberAccent/40 text-amberAccent font-mono text-xs font-semibold transition-all flex items-center gap-2 self-start sm:self-auto">
+          &#8635; Disparar escalón (1 V)
+        </button>
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+        <!-- Explicación intuitiva -->
+        <div class="lg:col-span-5 flex flex-col gap-4">
+          <div class="glass-card rounded-2xl p-5 space-y-3">
+            <h3 class="text-sm font-semibold text-white">Tres órdenes de magnitud de diferencia</h3>
+            <p class="text-xs text-slate-300 leading-relaxed">
+              En el denominador de la función de transferencia de 2do orden, el coeficiente cuadrático es muchísimo menor que el lineal:
+            </p>
+            <div class="space-y-2 font-mono text-xs">
+              <div class="p-3 rounded-xl bg-amberAccent/10 border border-amberAccent/30 flex justify-between items-center">
+                <span class="text-amberAccent">Término L &middot; J (s&sup2;)</span>
+                <span class="text-white font-bold">0.181 &mu;</span>
+              </div>
+              <div class="p-3 rounded-xl bg-cyanAccent/10 border border-cyanAccent/30 flex justify-between items-center">
+                <span class="text-cyanAccent">Término L&middot;B + J&middot;R (s)</span>
+                <span class="text-white font-bold">256.5 &mu;</span>
+              </div>
+            </div>
+            <p class="text-xs text-slate-400">
+              La dinámica eléctrica ocurre tan rápido que, a escala mecánica, la corriente responde casi instantáneamente.
+            </p>
+          </div>
+
+          <div class="glass-card rounded-2xl p-5 border-l-4 border-l-emeraldAccent">
+            <h3 class="text-xs font-mono uppercase text-emeraldAccent mb-2">Modelo Simplificado de 1er Orden</h3>
+            <div class="font-mono text-xl text-white bg-slate-950/70 rounded-xl p-4 text-center border border-slate-800">
+              G(s) = <span class="text-emeraldAccent">K</span> / (<span class="text-cyanAccent">&tau;</span>s + 1)
+            </div>
+            <div class="grid grid-cols-2 gap-3 mt-3 font-mono text-xs">
+              <div class="bg-slate-900/70 rounded-lg p-2.5 text-center border border-slate-800">
+                <div class="text-slate-400">Ganancia DC (K)</div>
+                <div class="text-emeraldAccent font-bold text-base">&approx; 2.40</div>
+              </div>
+              <div class="bg-slate-900/70 rounded-lg p-2.5 text-center border border-slate-800">
+                <div class="text-slate-400">Const. Tiempo (&tau;)</div>
+                <div class="text-cyanAccent font-bold text-base">&approx; 1.43 ms</div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Gráfica animada 2do vs 1er orden -->
+        <div class="lg:col-span-7 glass-card rounded-2xl p-4 flex flex-col">
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+            <span class="text-xs font-mono text-slate-300">RESPUESTA AL ESCALÓN DE VOLTAJE (V<sub>q</sub> = 1 V)</span>
+            <div class="flex items-center gap-3 text-[11px] font-mono">
+              <span class="flex items-center gap-1.5 text-cyanAccent"><span class="w-3 h-0.5 bg-cyanAccent inline-block"></span> 2do Orden (con L&middot;J)</span>
+              <span class="flex items-center gap-1.5 text-amberAccent"><span class="w-3 h-0.5 bg-amberAccent border-dashed border-t inline-block"></span> 1er Orden (simplificado)</span>
+            </div>
+          </div>
+          <div class="w-full h-72 sm:h-80 bg-slate-950/60 rounded-xl border border-slate-800/80 overflow-hidden">
+            <canvas id="canvasOrder" class="w-full h-full block"></canvas>
+          </div>
+          <p class="text-[11px] text-slate-400 mt-2 font-mono text-center">
+            Ambas curvas convergen exactamente al mismo valor final: <span class="text-emeraldAccent font-bold">2.40 rad/s</span>.
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= DIAPOSITIVA 4: CONTROL PROPORCIONAL ================= -->
+    <section id="slide-3" class="slide w-full flex-col gap-5 py-2">
+      <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
+        <div>
+          <span class="text-xs font-mono text-emeraldAccent uppercase tracking-wider">04 • Lazo Cerrado de Posición</span>
+          <h2 class="text-2xl sm:text-3xl font-bold text-white mt-1">Control Proporcional de Posición (K<sub>p</sub>)</h2>
+        </div>
+        <p class="text-xs text-slate-400 font-mono">Integrador (1/s) &rarr; 2do orden vs. 3er orden</p>
+      </div>
+
+      <!-- Barra de control interactiva -->
+      <div class="glass-card rounded-2xl p-4 flex flex-col md:flex-row items-center justify-between gap-4">
+        <div class="flex-1 w-full">
+          <div class="flex items-center justify-between mb-1.5">
+            <label for="kpSlider" class="text-xs font-semibold text-slate-200">Ganancia Proporcional <span class="font-mono text-cyanAccent">K<sub>p</sub></span></label>
+            <span id="kpValueDisplay" class="font-mono text-sm font-bold px-2.5 py-0.5 rounded bg-cyanAccent/15 text-cyanAccent border border-cyanAccent/30">K_p = 4</span>
+          </div>
+          <input id="kpSlider" type="range" min="1" max="650" value="4" step="1" class="w-full" oninput="updateKp(this.value)">
+          <div class="flex justify-between text-[10px] font-mono text-slate-500 mt-1">
+            <span>1</span>
+            <span>150</span>
+            <span>300</span>
+            <span>450</span>
+            <span class="text-amberAccent">587.4 (Límite)</span>
+            <span class="text-rose-400">650</span>
+          </div>
+        </div>
+
+        <div class="flex items-center gap-2 shrink-0">
+          <button onclick="setKpPreset(4)" class="px-3 py-2 rounded-lg text-xs font-mono bg-emeraldAccent/15 hover:bg-emeraldAccent/25 text-emeraldAccent border border-emeraldAccent/30 transition-all">
+            K<sub>p</sub> = 4 (Óptimo)
+          </button>
+          <button onclick="setKpPreset(600)" class="px-3 py-2 rounded-lg text-xs font-mono bg-rose-500/15 hover:bg-rose-500/25 text-rose-400 border border-rose-500/30 transition-all">
+            K<sub>p</sub> = 600 (Inestable)
+          </button>
+        </div>
+      </div>
+
+      <!-- Canvas interactivo de respuesta al escalón -->
+      <div class="glass-card rounded-2xl p-4 flex flex-col">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+          <span class="text-xs font-mono text-slate-300">RESPUESTA DE POSICIÓN &theta;(t) ANTE &theta;<sub>ref</sub> = 1 rad</span>
+          <div class="flex items-center gap-4 text-[11px] font-mono">
+            <span class="flex items-center gap-1.5 text-emeraldAccent"><span class="w-3 h-0.5 bg-emeraldAccent inline-block"></span> 2do Orden (Simplificado)</span>
+            <span class="flex items-center gap-1.5 text-cyanAccent"><span class="w-3 h-0.5 bg-cyanAccent inline-block"></span> 3er Orden (Original con L&middot;J)</span>
+            <span id="kpStatusBadge" class="px-2 py-0.5 rounded bg-emeraldAccent/20 text-emeraldAccent">Sin sobreimpulso</span>
+          </div>
+        </div>
+        <div class="w-full h-72 sm:h-80 bg-slate-950/60 rounded-xl border border-slate-800/80 overflow-hidden">
+          <canvas id="canvasKp" class="w-full h-full block"></canvas>
+        </div>
+        <p id="kpComment" class="text-xs text-slate-400 mt-2.5 text-center">
+          Con <span class="font-mono text-emeraldAccent">K<sub>p</sub> = 4</span>, ambos modelos son visualmente idénticos y presentan 0% de sobreimpulso.
+        </p>
+      </div>
+    </section>
+
+    <!-- ================= DIAPOSITIVA 5: VALIDACIÓN EN MATLAB ================= -->
+    <section id="slide-4" class="slide w-full flex-col gap-5 py-2">
+      <div>
+        <span class="text-xs font-mono text-cyanAccent uppercase tracking-wider">05 • Validación Numérica</span>
+        <h2 class="text-2xl sm:text-3xl font-bold text-white mt-1">Validación Cuantitativa en MATLAB (<span class="font-mono text-cyanAccent">stepinfo</span>)</h2>
+        <p class="text-xs sm:text-sm text-slate-400 mt-1">Comparación exacta de métricas en lazo cerrado para K<sub>p</sub> = 4</p>
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        <!-- Tabla comparativa exacta -->
+        <div class="lg:col-span-7 glass-card rounded-2xl overflow-hidden">
+          <div class="overflow-x-auto">
+            <table class="w-full text-left border-collapse">
+              <thead>
+                <tr class="bg-slate-900/90 border-b border-slate-800 text-[11px] font-mono uppercase text-slate-400">
+                  <th class="py-3.5 px-4">Métrica (stepinfo)</th>
+                  <th class="py-3.5 px-4 text-emeraldAccent">2do Orden</th>
+                  <th class="py-3.5 px-4 text-cyanAccent">3er Orden</th>
+                  <th class="py-3.5 px-4">Diferencia</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-slate-800/60 text-sm font-mono">
+                <tr class="hover:bg-slate-800/30 transition-colors">
+                  <td class="py-3 px-4 font-sans text-slate-200 font-medium">Rise Time</td>
+                  <td class="py-3 px-4 text-emeraldAccent">0.2251 s</td>
+                  <td class="py-3 px-4 text-cyanAccent">0.2251 s</td>
+                  <td class="py-3 px-4 text-xs text-slate-400">Idéntico</td>
+                </tr>
+                <tr class="hover:bg-slate-800/30 transition-colors">
+                  <td class="py-3 px-4 font-sans text-slate-200 font-medium">Settling / Transient Time</td>
+                  <td class="py-3 px-4 text-emeraldAccent">0.4023 s</td>
+                  <td class="py-3 px-4 text-cyanAccent">0.4023 s</td>
+                  <td class="py-3 px-4 text-xs text-slate-400">Idéntico</td>
+                </tr>
+                <tr class="hover:bg-slate-800/30 transition-colors">
+                  <td class="py-3 px-4 font-sans text-slate-200 font-medium">SettlingMin / SettlingMax</td>
+                  <td class="py-3 px-4 text-emeraldAccent">0.9031 / 0.9993</td>
+                  <td class="py-3 px-4 text-cyanAccent">0.9031 / 0.9993</td>
+                  <td class="py-3 px-4 text-xs text-slate-400">Idéntico</td>
+                </tr>
+                <tr class="hover:bg-slate-800/30 transition-colors">
+                  <td class="py-3 px-4 font-sans text-slate-200 font-medium">Overshoot / Undershoot</td>
+                  <td class="py-3 px-4 text-emeraldAccent">0% / 0%</td>
+                  <td class="py-3 px-4 text-cyanAccent">0% / 0%</td>
+                  <td class="py-3 px-4 text-xs text-slate-400">Sin oscilación</td>
+                </tr>
+                <tr class="bg-amberAccent/5 hover:bg-amberAccent/10 transition-colors">
+                  <td class="py-3 px-4 font-sans text-white font-semibold">Peak / Peak Time</td>
+                  <td class="py-3 px-4 text-emeraldAccent">0.9993 / 0.7502 s</td>
+                  <td class="py-3 px-4 text-cyanAccent">0.9993 / 0.7503 s</td>
+                  <td class="py-3 px-4 text-xs text-amberAccent font-semibold">&Delta; = 0.1 ms</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Bloque de Script MATLAB -->
+        <div class="lg:col-span-5 glass-card rounded-2xl p-4 flex flex-col justify-between">
+          <div>
+            <div class="flex items-center justify-between mb-3">
+              <div class="flex items-center gap-1.5">
+                <span class="w-2.5 h-2.5 rounded-full bg-rose-500/80"></span>
+                <span class="w-2.5 h-2.5 rounded-full bg-amber-500/80"></span>
+                <span class="w-2.5 h-2.5 rounded-full bg-emerald-500/80"></span>
+              </div>
+              <span class="text-[11px] font-mono text-slate-400">validacion_wk5515.m</span>
+            </div>
+            <pre class="font-mono text-[11px] sm:text-xs bg-slate-950 rounded-xl p-4 border border-slate-800 overflow-x-auto leading-relaxed text-slate-300"><code><span class="text-slate-500">% Parámetros SteadyWin WK5515</span>
+R = 5.62; L = 3.98e-3;
+kt = 0.43; ke = 0.415;
+J = 45.6e-6; B = 50e-6; Kp = <span class="text-amberAccent">4</span>;
+
+<span class="text-slate-500">% Lazo cerrado 3er orden (con L*J)</span>
+G3 = <span class="text-cyanAccent">tf</span>([Kp*kt], [L*J, L*B+J*R, R*B+kt*ke, Kp*kt]);
+
+<span class="text-slate-500">% Lazo cerrado 2do orden (sin L*J)</span>
+G2 = <span class="text-emeraldAccent">tf</span>([Kp*kt], [L*B+J*R, R*B+kt*ke, Kp*kt]);
+
+<span class="text-slate-500">% Validación cuantitativa</span>
+info2 = <span class="text-emeraldAccent">stepinfo</span>(G2);
+info3 = <span class="text-cyanAccent">stepinfo</span>(G3);</code></pre>
+          </div>
+          <div class="mt-3 p-3 rounded-xl bg-emeraldAccent/10 border border-emeraldAccent/25 text-xs text-emerald-200 flex items-center gap-2">
+            <span class="text-base">&#10003;</span>
+            <span>La discrepancia de apenas <strong>0.1 ms</strong> confirma la validez del modelo reducido para sintonía moderada.</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= DIAPOSITIVA 6: ROUTH-HURWITZ Y CONCLUSIÓN ================= -->
+    <section id="slide-5" class="slide w-full flex-col gap-5 py-2">
+      <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
+        <div>
+          <span class="text-xs font-mono text-amberAccent uppercase tracking-wider">06 • Criterio de Estabilidad</span>
+          <h2 class="text-2xl sm:text-3xl font-bold text-white mt-1">Estabilidad de Routh-Hurwitz y Conclusiones</h2>
+        </div>
+        <button onclick="goToSlide(0)" class="px-4 py-2 rounded-xl glass-card hover:border-cyanAccent/50 text-cyanAccent font-mono text-xs font-semibold transition-all self-start sm:self-auto">
+          &#8634; Ver de nuevo
+        </button>
+      </div>
+
+      <!-- Comparación + Medidor en Canvas -->
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+        <div class="lg:col-span-5 space-y-3">
+          <div class="glass-card rounded-2xl p-4 border-l-4 border-l-emeraldAccent">
+            <div class="flex items-center justify-between">
+              <h3 class="text-sm font-semibold text-white">Modelo Simplificado (2do Orden)</h3>
+              <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-emeraldAccent/15 text-emeraldAccent">Sin L&middot;J</span>
+            </div>
+            <p class="text-xs text-slate-300 mt-1.5">
+              Estable teóricamente para <span class="font-mono text-emeraldAccent font-semibold">todo K<sub>p</sub> &gt; 0</span>. No predice inestabilidad porque omite el polo eléctrico.
+            </p>
+          </div>
+
+          <div class="glass-card rounded-2xl p-4 border-l-4 border-l-amberAccent">
+            <div class="flex items-center justify-between">
+              <h3 class="text-sm font-semibold text-white">Modelo Original (3er Orden)</h3>
+              <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-amberAccent/15 text-amberAccent">Con L&middot;J</span>
+            </div>
+            <p class="text-xs text-slate-300 mt-1.5">
+              Por la condición <span class="font-mono text-amberAccent">b<sub>1</sub> &gt; 0</span> de Routh-Hurwitz, impone un límite superior exacto:
+            </p>
+            <div class="font-mono text-lg text-center text-amberAccent font-bold bg-slate-950/70 rounded-xl py-2 mt-2 border border-amberAccent/25">
+              K<sub>p</sub> &lt; 587.4 <span class="text-xs text-slate-400 font-normal">(&approx; 595 redondeado)</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Medidor de Estabilidad Animado en Canvas -->
+        <div class="lg:col-span-7 glass-card rounded-2xl p-4 flex flex-col">
+          <div class="flex items-center justify-between mb-2">
+            <span class="text-xs font-mono text-slate-300">ZONA DE ESTABILIDAD (ROUTH-HURWITZ)</span>
+            <span class="text-[11px] font-mono text-amberAccent">Límite crítico b<sub>1</sub> = 0</span>
+          </div>
+          <div class="w-full h-44 bg-slate-950/60 rounded-xl border border-slate-800/80 overflow-hidden">
+            <canvas id="canvasRouth" class="w-full h-full block"></canvas>
+          </div>
+        </div>
+      </div>
+
+      <!-- 3 Tarjetas de Conclusión Práctica -->
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div class="glass-card rounded-2xl p-5 space-y-2">
+          <div class="w-8 h-8 rounded-lg bg-emeraldAccent/15 text-emeraldAccent flex items-center justify-center font-mono font-bold text-sm">01</div>
+          <h4 class="text-sm font-semibold text-white">Excelente para K<sub>p</sub> moderada</h4>
+          <p class="text-xs text-slate-400 leading-relaxed">
+            Para ganancias como <span class="font-mono text-emeraldAccent">K<sub>p</sub> = 4</span>, la reducción de orden es precisa, ágil y facilita el diseño analítico del controlador.
+          </p>
+        </div>
+
+        <div class="glass-card rounded-2xl p-5 space-y-2">
+          <div class="w-8 h-8 rounded-lg bg-cyanAccent/15 text-cyanAccent flex items-center justify-center font-mono font-bold text-sm">02</div>
+          <h4 class="text-sm font-semibold text-white">La inductancia impone el límite</h4>
+          <p class="text-xs text-slate-400 leading-relaxed">
+            Sólo el modelo de 3er orden captura la dinámica eléctrica que provoca oscilaciones e inestabilidad cuando <span class="font-mono text-amberAccent">K<sub>p</sub> &gt; 587.4</span>.
+          </p>
+        </div>
+
+        <div class="glass-card rounded-2xl p-5 space-y-2">
+          <div class="w-8 h-8 rounded-lg bg-amberAccent/15 text-amberAccent flex items-center justify-center font-mono font-bold text-sm">03</div>
+          <h4 class="text-sm font-semibold text-white">Consideraciones en hardware real</h4>
+          <p class="text-xs text-slate-400 leading-relaxed">
+            Con el sensor magnético <span class="font-mono text-slate-200">AS5600</span>, la saturación de voltaje y el filtrado de velocidad reducen aún más la ganancia máxima utilizable.
+          </p>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- Navegación Inferior -->
+  <footer class="w-full max-w-7xl mx-auto px-4 sm:px-6 pb-5 pt-2 flex items-center justify-between gap-4 z-40">
+    <button id="prevBtn" onclick="prevSlide()" class="px-4 py-2 rounded-xl glass-card text-xs sm:text-sm font-medium text-slate-300 hover:text-white hover:border-cyanAccent/40 transition-all disabled:opacity-30 disabled:cursor-not-allowed flex items-center gap-2">
+      &larr; Anterior
+    </button>
+
+    <!-- Puntos de navegación -->
+    <div id="navDots" class="flex items-center gap-2.5">
+      <button onclick="goToSlide(0)" class="w-7 h-2 rounded-full bg-cyanAccent transition-all duration-300" aria-label="Diapositiva 1"></button>
+      <button onclick="goToSlide(1)" class="w-2 h-2 rounded-full bg-slate-600 hover:bg-slate-400 transition-all duration-300" aria-label="Diapositiva 2"></button>
+      <button onclick="goToSlide(2)" class="w-2 h-2 rounded-full bg-slate-600 hover:bg-slate-400 transition-all duration-300" aria-label="Diapositiva 3"></button>
+      <button onclick="goToSlide(3)" class="w-2 h-2 rounded-full bg-slate-600 hover:bg-slate-400 transition-all duration-300" aria-label="Diapositiva 4"></button>
+      <button onclick="goToSlide(4)" class="w-2 h-2 rounded-full bg-slate-600 hover:bg-slate-400 transition-all duration-300" aria-label="Diapositiva 5"></button>
+      <button onclick="goToSlide(5)" class="w-2 h-2 rounded-full bg-slate-600 hover:bg-slate-400 transition-all duration-300" aria-label="Diapositiva 6"></button>
+    </div>
+
+    <button id="nextBtn" onclick="nextSlide()" class="px-4 py-2 rounded-xl bg-cyanAccent/15 hover:bg-cyanAccent/25 border border-cyanAccent/35 text-xs sm:text-sm font-medium text-cyanAccent transition-all flex items-center gap-2">
+      Siguiente &rarr;
+    </button>
+  </footer>
+
+  <!-- Lógica de la presentación y simulaciones Canvas 2D -->
+  <script>
+    const totalSlides = 6;
+    let currentSlide = 0;
+    let autoPlayInterval = null;
+    let isAutoPlaying = false;
+
+    // Parámetros físicos del motor WK5515
+    const MOTOR = {
+      R: 5.62,
+      L: 3.98e-3,
+      kt: 0.43,
+      ke: 0.415,
+      J: 45.6e-6,
+      B: 50e-6
+    };
+
+    // Estado de simulaciones
+    let heroAngle = 0;
+    let blockTime = 0;
+    let stepOrderProgress = 0; // 0 a 1
+    let currentKp = 4;
+    let routhSweep = 0;
+
+    // ================= NAVEGACIÓN =================
+    function goToSlide(index) {
+      if (index < 0) index = 0;
+      if (index >= totalSlides) index = totalSlides - 1;
+
+      const prevEl = document.getElementById(`slide-${currentSlide}`);
+      if (prevEl) prevEl.classList.remove('active');
+
+      currentSlide = index;
+      const nextEl = document.getElementById(`slide-${currentSlide}`);
+      if (nextEl) {
+        nextEl.classList.add('active');
+      }
+
+      // Actualizar barra de progreso
+      const progress = ((currentSlide + 1) / totalSlides) * 100;
+      document.getElementById('progressBar').style.width = `${progress}%`;
+
+      // Actualizar contador
+      document.getElementById('slideCounter').textContent = `0${currentSlide + 1} / 0${totalSlides}`;
+
+      // Actualizar botones Anterior / Siguiente
+      document.getElementById('prevBtn').disabled = currentSlide === 0;
+      const nextBtn = document.getElementById('nextBtn');
+      if (currentSlide === totalSlides - 1) {
+        nextBtn.innerHTML = 'Inicio &#8634;';
+        nextBtn.onclick = () => goToSlide(0);
+      } else {
+        nextBtn.innerHTML = 'Siguiente &rarr;';
+        nextBtn.onclick = nextSlide;
+      }
+
+      // Actualizar puntos de navegación
+      const dots = document.getElementById('navDots').children;
+      for (let i = 0; i < dots.length; i++) {
+        if (i === currentSlide) {
+          dots[i].className = 'w-7 h-2 rounded-full bg-cyanAccent transition-all duration-300';
+        } else {
+          dots[i].className = 'w-2 h-2 rounded-full bg-slate-600 hover:bg-slate-400 transition-all duration-300';
+        }
+      }
+
+      // Si entramos a la diapositiva 3, reiniciar la animación del escalón
+      if (currentSlide === 2) {
+        stepOrderProgress = 0;
+      }
+    }
+
+    function nextSlide() {
+      if (currentSlide < totalSlides - 1) {
+        goToSlide(currentSlide + 1);
+      } else {
+        goToSlide(0);
+      }
+    }
+
+    function prevSlide() {
+      if (currentSlide > 0) {
+        goToSlide(currentSlide - 1);
+      }
+    }
+
+    function toggleAutoPlay() {
+      isAutoPlaying = !isAutoPlaying;
+      const dot = document.getElementById('autoPlayDot');
+      const text = document.getElementById('autoPlayText');
+      const btn = document.getElementById('autoPlayBtn');
+
+      if (isAutoPlaying) {
+        dot.className = 'w-2 h-2 rounded-full bg-emeraldAccent animate-ping';
+        text.textContent = 'Pausar Reel';
+        btn.classList.add('border-emeraldAccent/50', 'text-emeraldAccent');
+        autoPlayInterval = setInterval(() => {
+          nextSlide();
+        }, 7000);
+      } else {
+        dot.className = 'w-2 h-2 rounded-full bg-slate-500';
+        text.textContent = 'Modo Auto / Reel';
+        btn.classList.remove('border-emeraldAccent/50', 'text-emeraldAccent');
+        clearInterval(autoPlayInterval);
+      }
+    }
+
+    // Navegación con flechas del teclado
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowRight') nextSlide();
+      if (e.key === 'ArrowLeft') prevSlide();
+    });
+
+    // Helper para ajustar Canvas al tamaño real (HiDPI)
+    function fitCanvas(canvas) {
+      if (!canvas) return null;
+      const rect = canvas.getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0) return null;
+      const dpr = window.devicePixelRatio || 1;
+      if (canvas.width !== Math.round(rect.width * dpr) || canvas.height !== Math.round(rect.height * dpr)) {
+        canvas.width = Math.round(rect.width * dpr);
+        canvas.height = Math.round(rect.height * dpr);
+      }
+      const ctx = canvas.getContext('2d');
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      return { ctx, w: rect.width, h: rect.height };
+    }
+
+    // ================= CANVAS 1: ROTOR BLDC =================
+    function drawHeroCanvas() {
+      const c = fitCanvas(document.getElementById('canvasHero'));
+      if (!c) return;
+      const { ctx, w, h } = c;
+      ctx.clearRect(0, 0, w, h);
+
+      const cx = w / 2;
+      const cy = h / 2;
+      const outerR = Math.min(w, h) * 0.39;
+      const innerR = outerR * 0.54;
+
+      heroAngle += 0.028;
+
+      // Estator exterior
+      ctx.beginPath();
+      ctx.arc(cx, cy, outerR + 12, 0, Math.PI * 2);
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.25)';
+      ctx.lineWidth = 6;
+      ctx.stroke();
+
+      // 6 Bobinas del estator
+      const coils = 6;
+      for (let i = 0; i < coils; i++) {
+        const a = (i / coils) * Math.PI * 2;
+        const bx = cx + Math.cos(a) * (outerR - 6);
+        const by = cy + Math.sin(a) * (outerR - 6);
+        // Intensidad sinusoidal de la fase
+        const phase = Math.sin(heroAngle * 2 - a);
+        const intensity = Math.max(0.15, (phase + 1) / 2);
+
+        ctx.save();
+        ctx.translate(bx, by);
+        ctx.rotate(a);
+        ctx.fillStyle = phase > 0
+          ? `rgba(56, 189, 248, ${0.25 + intensity * 0.7})`
+          : `rgba(245, 158, 11, ${0.18 + (1 - intensity) * 0.45})`;
+        ctx.shadowColor = phase > 0 ? '#38BDF8' : '#F59E0B';
+        ctx.shadowBlur = phase > 0.3 ? 14 : 0;
+        ctx.beginPath();
+        ctx.roundRect(-10, -14, 20, 28, 5);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // Rotor giratorio con imanes N/S
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(heroAngle);
+
+      ctx.beginPath();
+      ctx.arc(0, 0, innerR, 0, Math.PI * 2);
+      ctx.fillStyle = '#1E293B';
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = 'rgba(255,255,255,0.15)';
+      ctx.stroke();
+
+      // Polos magnéticos
+      for (let p = 0; p < 4; p++) {
+        const pa = p * (Math.PI / 2);
+        ctx.beginPath();
+        ctx.arc(0, 0, innerR - 4, pa, pa + Math.PI / 2);
+        ctx.lineTo(0, 0);
+        ctx.closePath();
+        ctx.fillStyle = p % 2 === 0 ? 'rgba(56, 189, 248, 0.22)' : 'rgba(16, 185, 129, 0.22)';
+        ctx.fill();
+      }
+
+      // Vector de torque (Ámbar)
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(innerR + 18, 0);
+      ctx.strokeStyle = '#F59E0B';
+      ctx.lineWidth = 3;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(innerR + 22, 0);
+      ctx.lineTo(innerR + 12, -5);
+      ctx.lineTo(innerR + 12, 5);
+      ctx.closePath();
+      ctx.fillStyle = '#F59E0B';
+      ctx.fill();
+
+      // Eje central
+      ctx.beginPath();
+      ctx.arc(0, 0, 12, 0, Math.PI * 2);
+      ctx.fillStyle = '#0F1115';
+      ctx.fill();
+      ctx.strokeStyle = '#38BDF8';
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+
+      ctx.restore();
+
+      // Arco de velocidad angular (Esmeralda)
+      ctx.beginPath();
+      ctx.arc(cx, cy, innerR + 26, heroAngle - 0.9, heroAngle - 0.15);
+      ctx.strokeStyle = '#10B981';
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+
+      // Telemetría dinámica
+      const iq = (0.18 + 0.04 * Math.sin(heroAngle * 3)).toFixed(2);
+      const telemetry = document.getElementById('motorTelemetry');
+      if (telemetry) telemetry.textContent = `V_q: 1.0V | i_q: ${iq}A`;
+    }
+
+    // ================= CANVAS 2: DIAGRAMA DE BLOQUES =================
+    function drawBlocksCanvas() {
+      const c = fitCanvas(document.getElementById('canvasBlocks'));
+      if (!c) return;
+      const { ctx, w, h } = c;
+      ctx.clearRect(0, 0, w, h);
+
+      blockTime = (blockTime + 0.012) % 1;
+
+      const yMain = h * 0.42;
+      const yFb = h * 0.78;
+      const xStart = w * 0.07;
+      const xSum = w * 0.19;
+      const xElec = w * 0.34;
+      const bw = Math.min(125, w * 0.21);
+      const bh = 48;
+      const xMech = w * 0.64;
+      const xEnd = w * 0.93;
+
+      ctx.font = '600 12px "JetBrains Mono", monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+
+      // Flechas principales
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.5)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(xStart, yMain); ctx.lineTo(xSum - 18, yMain);
+      ctx.moveTo(xSum + 18, yMain); ctx.lineTo(xElec, yMain);
+      ctx.moveTo(xElec + bw, yMain); ctx.lineTo(xMech, yMain);
+      ctx.moveTo(xMech + bw, yMain); ctx.lineTo(xEnd, yMain);
+      // Lazo de retroalimentación (-ke * Ω)
+      const xTap = xMech + bw + (xEnd - (xMech + bw)) * 0.45;
+      ctx.moveTo(xTap, yMain);
+      ctx.lineTo(xTap, yFb);
+      ctx.lineTo(xSum, yFb);
+      ctx.lineTo(xSum, yMain + 18);
+      ctx.stroke();
+
+      // Sumador
+      ctx.beginPath();
+      ctx.arc(xSum, yMain, 18, 0, Math.PI * 2);
+      ctx.fillStyle = '#1E293B';
+      ctx.fill();
+      ctx.strokeStyle = '#38BDF8';
+      ctx.stroke();
+      ctx.fillStyle = '#F8FAFC';
+      ctx.fillText('Σ', xSum, yMain);
+      ctx.font = '11px "JetBrains Mono", monospace';
+      ctx.fillText('+', xSum - 24, yMain - 12);
+      ctx.fillStyle = '#F59E0B';
+      ctx.fillText('−', xSum + 10, yMain + 26);
+
+      // Bloque Eléctrico
+      ctx.fillStyle = 'rgba(56, 189, 248, 0.12)';
+      ctx.strokeStyle = '#38BDF8';
+      ctx.beginPath();
+      ctx.roundRect(xElec, yMain - bh / 2, bw, bh, 8);
+      ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#E0F2FE';
+      ctx.font = '600 12px "JetBrains Mono", monospace';
+      ctx.fillText('1 / (sL + R)', xElec + bw / 2, yMain);
+
+      // Bloque Mecánico
+      ctx.fillStyle = 'rgba(16, 185, 129, 0.12)';
+      ctx.strokeStyle = '#10B981';
+      ctx.beginPath();
+      ctx.roundRect(xMech, yMain - bh / 2, bw, bh, 8);
+      ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#D1FAE5';
+      ctx.fillText('kt / (sJ + B)', xMech + bw / 2, yMain);
+
+      // Bloque Retroalimentación
+      const fbW = 84;
+      const fbH = 30;
+      const fbX = (xSum + xTap) / 2 - fbW / 2;
+      ctx.fillStyle = 'rgba(245, 158, 11, 0.12)';
+      ctx.strokeStyle = '#F59E0B';
+      ctx.beginPath();
+      ctx.roundRect(fbX, yFb - fbH / 2, fbW, fbH, 6);
+      ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#FEF3C7';
+      ctx.font = '600 11px "JetBrains Mono", monospace';
+      ctx.fillText('ke', fbX + fbW / 2, yFb);
+
+      // Etiquetas de señales
+      ctx.fillStyle = '#94A3B8';
+      ctx.font = '600 12px "JetBrains Mono", monospace';
+      ctx.fillText('Vq(s)', xStart + 4, yMain - 18);
+      ctx.fillStyle = '#38BDF8';
+      ctx.fillText('I(s)', (xElec + bw + xMech) / 2, yMain - 14);
+      ctx.fillStyle = '#10B981';
+      ctx.fillText('Ω(s)', xEnd - 4, yMain - 18);
+      ctx.fillStyle = '#F59E0B';
+      ctx.fillText('−ke·Ω', xSum - 34, yFb - 14);
+
+      // Pulsos de señal viajando por las flechas
+      function pulse(x, y, color) {
+        ctx.beginPath();
+        ctx.arc(x, y, 4.5, 0, Math.PI * 2);
+        ctx.fillStyle = color;
+        ctx.shadowColor = color;
+        ctx.shadowBlur = 10;
+        ctx.fill();
+        ctx.shadowBlur = 0;
+      }
+
+      pulse(xStart + blockTime * (xSum - 18 - xStart), yMain, '#38BDF8');
+      pulse(xSum + 18 + blockTime * (xElec - (xSum + 18)), yMain, '#38BDF8');
+      pulse(xElec + bw + blockTime * (xMech - (xElec + bw)), yMain, '#F59E0B');
+      pulse(xMech + bw + blockTime * (xEnd - (xMech + bw)), yMain, '#10B981');
+      // Pulso en retroalimentación
+      const fbLen = xTap - xSum;
+      pulse(xTap - blockTime * fbLen, yFb, '#F59E0B');
+    }
+
+    // ================= CANVAS 3: COMPARACIÓN 2DO VS 1ER ORDEN =================
+    function triggerStepOrder() {
+      stepOrderProgress = 0;
+    }
+
+    function drawOrderCanvas() {
+      const c = fitCanvas(document.getElementById('canvasOrder'));
+      if (!c) return;
+      const { ctx, w, h } = c;
+      ctx.clearRect(0, 0, w, h);
+
+      if (stepOrderProgress < 1) {
+        stepOrderProgress = Math.min(1, stepOrderProgress + 0.015);
+      }
+
+      const padL = 48, padR = 20, padT = 24, padB = 34;
+      const gw = w - padL - padR;
+      const gh = h - padT - padB;
+      const tMax = 0.012; // 12 ms
+      const yMax = 2.8;
+
+      // Ejes y cuadrícula
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.14)';
+      ctx.lineWidth = 1;
+      for (let i = 0; i <= 4; i++) {
+        const y = padT + (gh / 4) * i;
+        ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(w - padR, y); ctx.stroke();
+        const val = (yMax - (yMax / 4) * i).toFixed(1);
+        ctx.fillStyle = '#64748B';
+        ctx.font = '10px "JetBrains Mono", monospace';
+        ctx.textAlign = 'right';
+        ctx.fillText(val, padL - 8, y + 3);
+      }
+
+      // Línea de estado estable 2.40 rad/s
+      const ySteady = padT + gh * (1 - 2.40 / yMax);
+      ctx.setLineDash([4, 4]);
+      ctx.strokeStyle = 'rgba(16, 185, 129, 0.45)';
+      ctx.beginPath(); ctx.moveTo(padL, ySteady); ctx.lineTo(w - padR, ySteady); ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Simulación numérica RK2 rápida para 2do orden vs analítica 1er orden
+      const steps = 160;
+      const drawSteps = Math.floor(steps * stepOrderProgress);
+      const dt = tMax / steps;
+
+      // 1er orden: K=2.40, tau=1.43 ms
+      ctx.strokeStyle = '#F59E0B';
+      ctx.lineWidth = 2.5;
+      ctx.setLineDash([6, 4]);
+      ctx.beginPath();
+      for (let i = 0; i <= drawSteps; i++) {
+        const t = i * dt;
+        const y = 2.40 * (1 - Math.exp(-t / 0.00143));
+        const px = padL + (t / tMax) * gw;
+        const py = padT + gh * (1 - y / yMax);
+        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // 2do orden real (con L*J)
+      let i_q = 0, omega = 0;
+      ctx.strokeStyle = '#38BDF8';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      for (let i = 0; i <= drawSteps; i++) {
+        const t = i * dt;
+        const px = padL + (t / tMax) * gw;
+        const py = padT + gh * (1 - omega / yMax);
+        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+
+        // Integración Euler con subpasos
+        const sub = 10;
+        const sdt = dt / sub;
+        for (let s = 0; s < sub; s++) {
+          const di = (1 - MOTOR.R * i_q - MOTOR.ke * omega) / MOTOR.L;
+          const dw = (MOTOR.kt * i_q - MOTOR.B * omega) / MOTOR.J;
+          i_q += di * sdt;
+          omega += dw * sdt;
+        }
+      }
+      ctx.stroke();
+
+      // Etiqueta eje X
+      ctx.fillStyle = '#64748B';
+      ctx.textAlign = 'center';
+      ctx.fillText('0 ms', padL, h - 10);
+      ctx.fillText('6 ms', padL + gw / 2, h - 10);
+      ctx.fillText('12 ms', w - padR - 10, h - 10);
+    }
+
+    // ================= CANVAS 4: CONTROL PROPORCIONAL (Kp) =================
+    function updateKp(val) {
+      currentKp = Number(val);
+      document.getElementById('kpValueDisplay').textContent = `K_p = ${currentKp}`;
+      const badge = document.getElementById('kpStatusBadge');
+      const comment = document.getElementById('kpComment');
+
+      if (currentKp <= 15) {
+        badge.textContent = 'Sin sobreimpulso';
+        badge.className = 'px-2 py-0.5 rounded bg-emeraldAccent/20 text-emeraldAccent';
+        comment.innerHTML = `Con <span class="font-mono text-emeraldAccent">K<sub>p</sub> = ${currentKp}</span>, ambos modelos son visualmente idénticos y estables.`;
+      } else if (currentKp < 587.4) {
+        badge.textContent = 'Oscilatorio (Estable)';
+        badge.className = 'px-2 py-0.5 rounded bg-amberAccent/20 text-amberAccent';
+        comment.innerHTML = `Con <span class="font-mono text-amberAccent">K<sub>p</sub> = ${currentKp}</span>, el modelo de 3er orden presenta mayor sobreimpulso que el de 2do orden.`;
+      } else {
+        badge.textContent = '¡Inestable (3er Orden)!';
+        badge.className = 'px-2 py-0.5 rounded bg-rose-500/20 text-rose-400';
+        comment.innerHTML = `Con <span class="font-mono text-rose-400">K<sub>p</sub> = ${currentKp} &gt; 587.4</span>, el modelo de 3er orden diverge mientras el de 2do orden sigue siendo estable.`;
+      }
+    }
+
+    function setKpPreset(val) {
+      document.getElementById('kpSlider').value = val;
+      updateKp(val);
+    }
+
+    function drawKpCanvas() {
+      const c = fitCanvas(document.getElementById('canvasKp'));
+      if (!c) return;
+      const { ctx, w, h } = c;
+      ctx.clearRect(0, 0, w, h);
+
+      const padL = 48, padR = 20, padT = 22, padB = 34;
+      const gw = w - padL - padR;
+      const gh = h - padT - padB;
+      const tMax = currentKp > 50 ? 0.25 : 1.0;
+      const yMax = currentKp > 500 ? 3.0 : (currentKp > 50 ? 2.0 : 1.25);
+
+      // Cuadrícula
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.14)';
+      ctx.lineWidth = 1;
+      for (let i = 0; i <= 4; i++) {
+        const y = padT + (gh / 4) * i;
+        ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(w - padR, y); ctx.stroke();
+        const val = (yMax - (yMax / 4) * i).toFixed(2);
+        ctx.fillStyle = '#64748B';
+        ctx.font = '10px "JetBrains Mono", monospace';
+        ctx.textAlign = 'right';
+        ctx.fillText(val, padL - 8, y + 3);
+      }
+
+      // Referencia = 1.0 rad
+      const yRef = padT + gh * (1 - 1.0 / yMax);
+      ctx.setLineDash([4, 4]);
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.3)';
+      ctx.beginPath(); ctx.moveTo(padL, yRef); ctx.lineTo(w - padR, yRef); ctx.stroke();
+      ctx.setLineDash([]);
+
+      const steps = 220;
+      const dt = tMax / steps;
+
+      // Modelo 2do orden (sin L*J): tau*d2y + dy + Kp*K*y = Kp*K
+      const K = MOTOR.kt / (MOTOR.R * MOTOR.B + MOTOR.kt * MOTOR.ke);
+      const tau = (MOTOR.L * MOTOR.B + MOTOR.J * MOTOR.R) / (MOTOR.R * MOTOR.B + MOTOR.kt * MOTOR.ke);
+      let y2 = 0, dy2 = 0;
+      ctx.strokeStyle = '#10B981';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      for (let i = 0; i <= steps; i++) {
+        const t = i * dt;
+        const px = padL + (t / tMax) * gw;
+        const clamped = Math.max(-0.2, Math.min(yMax + 0.3, y2));
+        const py = padT + gh * (1 - clamped / yMax);
+        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+
+        const sub = 12;
+        const sdt = dt / sub;
+        for (let s = 0; s < sub; s++) {
+          const d2y = (currentKp * K * (1 - y2) - dy2) / tau;
+          dy2 += d2y * sdt;
+          y2 += dy2 * sdt;
+        }
+      }
+      ctx.stroke();
+
+      // Modelo 3er orden (con L*J)
+      let i_q = 0, omega = 0, theta = 0;
+      ctx.strokeStyle = currentKp >= 587.4 ? '#F43F5E' : '#38BDF8';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      for (let i = 0; i <= steps; i++) {
+        const t = i * dt;
+        const px = padL + (t / tMax) * gw;
+        const clamped = Math.max(-0.2, Math.min(yMax + 0.3, theta));
+        const py = padT + gh * (1 - clamped / yMax);
+        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+
+        const sub = 25;
+        const sdt = dt / sub;
+        for (let s = 0; s < sub; s++) {
+          const vq = currentKp * (1 - theta);
+          const di = (vq - MOTOR.R * i_q - MOTOR.ke * omega) / MOTOR.L;
+          const dw = (MOTOR.kt * i_q - MOTOR.B * omega) / MOTOR.J;
+          i_q += di * sdt;
+          omega += dw * sdt;
+          theta += omega * sdt;
+        }
+      }
+      ctx.stroke();
+
+      // Etiquetas eje X
+      ctx.fillStyle = '#64748B';
+      ctx.textAlign = 'center';
+      ctx.fillText('0 s', padL, h - 10);
+      ctx.fillText((tMax / 2).toFixed(2) + ' s', padL + gw / 2, h - 10);
+      ctx.fillText(tMax.toFixed(2) + ' s', w - padR - 12, h - 10);
+    }
+
+    // ================= CANVAS 5: MEDIDOR DE ROUTH-HURWITZ =================
+    function drawRouthCanvas() {
+      const c = fitCanvas(document.getElementById('canvasRouth'));
+      if (!c) return;
+      const { ctx, w, h } = c;
+      ctx.clearRect(0, 0, w, h);
+
+      routhSweep = (routhSweep + 0.008) % 1;
+      const barX = 32;
+      const barW = w - 64;
+      const barY = h * 0.48;
+      const barH = 26;
+
+      // Zonas de color: Verde (estable), Amarillo (oscilatorio), Rojo (inestable)
+      const wGreen = barW * 0.32;
+      const wAmber = barW * 0.43;
+      const wRed = barW * 0.25;
+
+      ctx.beginPath();
+      ctx.roundRect(barX, barY, barW, barH, 8);
+      ctx.save();
+      ctx.clip();
+      ctx.fillStyle = 'rgba(16, 185, 129, 0.75)';
+      ctx.fillRect(barX, barY, wGreen, barH);
+      ctx.fillStyle = 'rgba(245, 158, 11, 0.75)';
+      ctx.fillRect(barX + wGreen, barY, wAmber, barH);
+      ctx.fillStyle = 'rgba(244, 63, 94, 0.8)';
+      ctx.fillRect(barX + wGreen + wAmber, barY, wRed, barH);
+      ctx.restore();
+
+      // Línea crítica Kp = 587.4
+      const xCrit = barX + wGreen + wAmber;
+      ctx.strokeStyle = '#FFFFFF';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.moveTo(xCrit, barY - 12);
+      ctx.lineTo(xCrit, barY + barH + 12);
+      ctx.stroke();
+
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = 'bold 11px "JetBrains Mono", monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText('Kp = 587.4', xCrit, barY - 20);
+
+      // Etiquetas de zonas
+      ctx.font = '11px "Inter", sans-serif';
+      ctx.fillStyle = '#10B981';
+      ctx.fillText('Estable', barX + wGreen / 2, barY + barH + 22);
+      ctx.fillStyle = '#F59E0B';
+      ctx.fillText('Oscilatorio', barX + wGreen + wAmber / 2, barY + barH + 22);
+      ctx.fillStyle = '#F43F5E';
+      ctx.fillText('Inestable', barX + wGreen + wAmber + wRed / 2, barY + barH + 22);
+
+      // Indicador animado de barrido
+      const xMarker = barX + (Math.sin(routhSweep * Math.PI * 2) * 0.5 + 0.5) * barW;
+      ctx.beginPath();
+      ctx.moveTo(xMarker, barY - 4);
+      ctx.lineTo(xMarker - 6, barY - 12);
+      ctx.lineTo(xMarker + 6, barY - 12);
+      ctx.closePath();
+      ctx.fillStyle = '#38BDF8';
+      ctx.fill();
+    }
+
+    // ================= BUCLE DE ANIMACIÓN 60 FPS =================
+    function animate() {
+      if (currentSlide === 0) drawHeroCanvas();
+      if (currentSlide === 1) drawBlocksCanvas();
+      if (currentSlide === 2) drawOrderCanvas();
+      if (currentSlide === 3) drawKpCanvas();
+      if (currentSlide === 5) drawRouthCanvas();
+      requestAnimationFrame(animate);
+    }
+
+    window.addEventListener('load', () => {
+      goToSlide(0);
+      requestAnimationFrame(animate);
+    });
+  </script>
+</body>
+</html>
