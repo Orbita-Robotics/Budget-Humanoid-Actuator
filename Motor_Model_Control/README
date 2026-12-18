@@ -1,1 +1,6 @@
-hola
+*Archivos con nombre "Report_TFmodel0x" son los resultados obtenidos para modelación/experimentación/conclusiones sobre la planta y el controlador del motor WK5515 en lazo abierto y cerrado 
+(desde el voltaje hasta la velocidad angular en lazo abierto; desde voltaje hasta posición angular en lazo cerrado)
+
+*Archivos .m o .slx son los archivos de MATLAB/Simulink usados para simular y calcular las respuestas transientes de las funciones de transferencias obtenidas.
+
+*Archivos con nombre "HW_TFmodel0x" son mis anotaciones personales de procedimientos matemáticos (solo sirven para yo organizar mis apuntes, pero para entenderlo mejor puedes ver los reportes)
